@@ -301,7 +301,22 @@ tar -C "$DIST_DIR" -czf "$TARBALL" "$SUITE_NAME"
 log "step 7/7: checksum"
 (cd "$DIST_DIR" && sha256sum "$SUITE_NAME.tar.gz" > "$SUITE_NAME.tar.gz.sha256")
 
+# A versionless alias, so the install one-liner can point at
+# releases/latest/download/zorpinvader-suite-x86_64-linux.tar.gz and keep working
+# across releases. Tar it from the same tree so both archives are identical
+# content, and checksum it the same way.
+ALIAS_NAME=zorpinvader-suite-x86_64-linux
+(
+  rm -rf "$DIST_DIR/$ALIAS_NAME"
+  cp -a "$SUITE" "$DIST_DIR/$ALIAS_NAME"
+  rm -f "$DIST_DIR/$ALIAS_NAME.tar.gz" "$DIST_DIR/$ALIAS_NAME.tar.gz.sha256"
+  tar -C "$DIST_DIR" -czf "$DIST_DIR/$ALIAS_NAME.tar.gz" "$ALIAS_NAME"
+  (cd "$DIST_DIR" && sha256sum "$ALIAS_NAME.tar.gz" > "$ALIAS_NAME.tar.gz.sha256")
+  rm -rf "$DIST_DIR/$ALIAS_NAME"
+)
+
 log "done"
 printf '  suite:   %s\n' "$SUITE"
 printf '  tarball: %s (%s)\n' "$TARBALL" "$(du -h "$TARBALL" | cut -f1)"
 printf '  sha256:  %s\n' "$(cut -d' ' -f1 "$TARBALL.sha256")"
+printf '  alias:   %s\n' "$DIST_DIR/$ALIAS_NAME.tar.gz"

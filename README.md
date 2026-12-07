@@ -55,7 +55,7 @@ sudo zorpinvader --version
 ```
 
 ```text
-ZorpInvader version 1.4.0 (https://github.com/elapt1c/zorpinvader)
+ZorpInvader version 1.5.0 (https://github.com/elapt1c/zorpinvader)
 OS: linux  Architecture: x86_64
 Libc: musl (static)
 ```
@@ -66,10 +66,28 @@ are provided too, for hosts that would rather unpack than download a raw binary.
 Running a worker is a single line — no tor, no Rust, nothing to configure:
 
 ```bash
-curl -fsSL -o /tmp/zi https://github.com/elapt1c/zorpinvader/releases/latest/download/zorpinvader-x86_64-linux-musl \
-  && chmod +x /tmp/zi && sudo /tmp/zi --client
-#                                                       ^ append the .onion address
+mkdir -p ~/zi && curl -fsSL https://github.com/elapt1c/zorpinvader/releases/latest/download/zorpinvader-suite-x86_64-linux.tar.gz | tar xz -C ~/zi --strip-components=1 && ~/zi/zi --client
+#                                                                                                                                                          ^ append the .onion address or controller URL
 ```
+
+That is the **all-in-one**: it downloads the portable suite (scanner + tor +
+curl + CA bundle), unpacks it to `~/zi`, and starts a worker. It needs **no
+root and no package manager**, and it runs as an ordinary user — without
+`CAP_NET_RAW` the worker automatically switches to the connect engine. From then
+on the client is installed: `~/zi/zi --client <address>`.
+
+No `~` expansion in your shell (plain `sh`, a CI runner), or an ARM box, where
+the suite has no build yet? Use the bare static binary instead — same behaviour,
+but tor must already exist on the host for `.onion` controllers:
+
+```bash
+mkdir -p ~/zi && curl -fsSL -o ~/zi/zorpinvader https://github.com/elapt1c/zorpinvader/releases/latest/download/zorpinvader-x86_64-linux-musl && chmod +x ~/zi/zorpinvader && ~/zi/zorpinvader --client
+# aarch64: swap the asset for zorpinvader-aarch64-linux-musl
+```
+
+Check the download first if you like: every asset has a sibling `.sha256`
+(`zorpinvader-suite-x86_64-linux.tar.gz.sha256`,
+`zorpinvader-x86_64-linux-musl.sha256`).
 
 Missing tools are installed automatically through the distribution's package
 manager (`tor` when tor transport is used, `curl` for fetching), with the exact
