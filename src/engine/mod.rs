@@ -7,7 +7,9 @@
 pub mod hits;
 pub mod keys;
 pub mod scan_unit;
+pub mod connect;
 
 pub use hits::HitLog;
 pub use keys::KeyTail;
-pub use scan_unit::{BlockOutcome, BlockProgress, ScanEngine};
+pub use scan_unit::{BlockOutcome, BlockProgress, ProgressFn, ScanEngine};
+pub use connect::ConnectEngine;

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ZorpInvader — sign in</title>
+<style>
+  :root{
+    --bg:#07080c;--panel:#0e1118;--elev:#141925;--line:#1f2634;--text:#e8ecf4;--muted:#8b95a9;--dim:#5c667a;
+    --accent:#3ee6c4;--accent-2:#7aa2ff;--bad:#fb7185;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:var(--sans);background:var(--bg);color:var(--text);display:grid;place-items:center;padding:24px;
+    background-image:
+      radial-gradient(700px 420px at 18% 0%, rgba(62,230,196,.10), transparent 60%),
+      radial-gradient(700px 460px at 85% 100%, rgba(122,162,255,.10), transparent 60%);
+    overflow:hidden;
+  }
+  .orb{position:fixed;border-radius:50%;filter:blur(80px);opacity:.5;pointer-events:none;animation:float 14s ease-in-out infinite}
+  .orb.a{width:380px;height:380px;background:rgba(62,230,196,.18);top:-140px;left:-90px}
+  .orb.b{width:420px;height:420px;background:rgba(122,162,255,.16);bottom:-180px;right:-120px;animation-delay:-6s}
+  @keyframes float{50%{transform:translate3d(18px,26px,0) scale(1.06)}}
+  .wrap{width:100%;max-width:392px;position:relative;z-index:1;animation:in .5s cubic-bezier(.2,.8,.2,1)}
+  @keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .brand{display:flex;align-items:center;gap:11px;margin-bottom:22px;justify-content:center}
+  .mark{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,rgba(62,230,196,.2),rgba(122,162,255,.16));border:1px solid rgba(62,230,196,.35);box-shadow:0 0 30px -8px rgba(62,230,196,.6) inset}
+  .mark svg{width:22px;height:22px;color:var(--accent)}
+  .brand b{letter-spacing:.1em;font-size:13px;font-weight:650}
+  .brand small{display:block;color:var(--dim);letter-spacing:.16em;font-size:9px;margin-top:2px;font-weight:500}
+  .card{
+    background:linear-gradient(180deg,rgba(20,24,34,.94),rgba(13,16,23,.97));
+    border:1px solid var(--line);border-radius:18px;padding:26px 24px 22px;
+    box-shadow:0 30px 80px -40px #000, 0 0 0 1px rgba(255,255,255,.02) inset;
+    backdrop-filter:blur(8px)
+  }
+  h1{margin:0 0 4px;font-size:19px;font-weight:620;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:12.5px;margin:0 0 20px}
+  label{display:block;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);font-weight:600;margin:0 0 7px}
+  .field{margin-bottom:14px;position:relative}
+  input{
+    width:100%;padding:11px 12px;background:#0a0d14;border:1px solid #232b3b;border-radius:10px;
+    color:var(--text);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s
+  }
+  input:focus{border-color:rgba(62,230,196,.55);box-shadow:0 0 0 3px rgba(62,230,196,.11)}
+  .reveal{position:absolute;right:6px;top:29px;background:none;border:0;color:var(--dim);cursor:pointer;padding:6px;border-radius:6px;font-size:10.5px;letter-spacing:.05em}
+  .reveal:hover{color:var(--text);background:rgba(255,255,255,.05)}
+  button.go{
+    width:100%;padding:11px;border-radius:10px;cursor:pointer;font-size:14px;font-weight:600;letter-spacing:.01em;
+    color:#04201b;background:linear-gradient(180deg,#5cf0d2,#2fd3b6);border:1px solid rgba(62,230,196,.5);
+    transition:transform .06s,filter .15s;margin-top:4px
+  }
+  button.go:hover{filter:brightness(1.06)}
+  button.go:active{transform:translateY(1px)}
+  button.go:disabled{opacity:.6;cursor:wait}
+  .err{
+    display:none;margin:0 0 14px;padding:10px 12px;border-radius:10px;font-size:12.5px;color:#ffc3cc;
+    background:rgba(251,113,133,.09);border:1px solid rgba(251,113,133,.3)
+  }
+  .err.on{display:block;animation:shake .35s}
+  @keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+  .foot{margin-top:18px;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:11.5px;line-height:1.5}
+  .foot svg{width:14px;height:14px;flex:none;color:var(--accent-2);opacity:.85}
+  .foot code{font-family:var(--mono);font-size:10.5px;color:var(--muted);word-break:break-all}
+  .spinner{display:inline-block;width:13px;height:13px;border:2px solid rgba(4,32,27,.35);border-top-color:#04201b;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:7px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media(max-width:420px){.card{padding:22px 18px}}
+</style>
+</head>
+<body>
+<div class="orb a"></div><div class="orb b"></div>
+<div class="wrap">
+  <div class="brand">
+    <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 19 5"/></svg></div>
+    <div><b>ZORPINVADER<small>CONTROL PLANE</small></b></div>
+  </div>
+  <div class="card">
+    <h1>Sign in</h1>
+    <p class="sub">Team access to the scan controller.</p>
+    <div class="err" id="err"></div>
+    <form id="form" autocomplete="on">
+      <div class="field">
+        <label for="user">Username</label>
+        <input id="user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      </div>
+      <div class="field">
+        <label for="pass">Password</label>
+        <input id="pass" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" class="reveal" id="reveal">SHOW</button>
+      </div>
+      <button class="go" id="go" type="submit">Unlock controller</button>
+    </form>
+    <div class="foot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3 4.5 6v6c0 4.6 3.2 7.8 7.5 9 4.3-1.2 7.5-4.4 7.5-9V6Z"/></svg>
+      <div>End-to-end encrypted by Tor. You are signing in to <code id="origin"></code></div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+$("origin").textContent = location.host || "this controller";
+$("reveal").addEventListener("click", () => {
+  const p = $("pass");
+  p.type = p.type === "password" ? "text" : "password";
+  $("reveal").textContent = p.type === "password" ? "SHOW" : "HIDE";
+  p.focus();
+});
+function fail(msg){
+  const el = $("err");
+  el.textContent = msg;
+  el.classList.remove("on");
+  void el.offsetWidth;
+  el.classList.add("on");
+}
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = $("user").value.trim();
+  const password = $("pass").value;
+  if (!username || !password) return fail("Enter a username and password.");
+  $("go").disabled = true;
+  $("go").innerHTML = '<span class="spinner"></span>Signing in…';
+  try {
+    const res = await fetch("/ui/api/login", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({username, password}),
+      credentials: "same-origin"
+    });
+    let data = {};
+    try { data = await res.json(); } catch(_) {}
+    if (res.ok) { location.href = "/"; return; }
+    fail(data.error || (res.status === 429 ? "Too many attempts. Wait a minute and try again." : "Sign in failed."));
+  } catch(err) {
+    fail("Cannot reach the controller. Is it still running?");
+  }
+  $("go").disabled = false;
+  $("go").textContent = "Unlock controller";
+});
+</script>
+</body>
+</html>

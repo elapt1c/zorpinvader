@@ -59,6 +59,7 @@ pub mod server;
 pub mod set4;
 pub mod targets;
 pub mod tor;
+pub mod webui;
 
 pub use plan::Plan;
 pub use scheduler::{Claim, ConnectionInfo, JobSpec, Scheduler};

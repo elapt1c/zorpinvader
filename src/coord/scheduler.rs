@@ -737,6 +737,32 @@ impl Scheduler {
         }
     }
 
+    /// Remove a node from the roster and return its block to the pool.
+    ///
+    /// This is the panel's "disconnect" action: the block resumes from the last
+    /// reported position, and the node's next progress report is told to stop
+    /// because it no longer owns the lease. A client that reconnects joins again
+    /// as a fresh node — the controller has no way to ban a host.
+    pub fn kick(&mut self, client_id: &str) -> bool {
+        if let Some(job_id) = self.clients.get(client_id).and_then(|c| c.job) {
+            let pos = self.inflight.get(&job_id).map(|e| e.pos).unwrap_or(0);
+            self.release(client_id, job_id, pos);
+        }
+        self.dirty = true;
+        self.clients.remove(client_id).is_some()
+    }
+
+    /// Change the aggregate rate while the scan runs. Clients pick the new share
+    /// up on their next claim/progress call, so no restart is needed.
+    pub fn set_target_rate(&mut self, rate: f64) {
+        self.opts.target_rate = rate.max(0.0);
+        self.dirty = true;
+    }
+
+    pub fn target_rate(&self) -> f64 {
+        self.opts.target_rate
+    }
+
     /// Reclaim blocks whose lease expired.
     pub fn reap(&mut self) {
         let now = Instant::now();

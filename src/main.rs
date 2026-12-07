@@ -9,6 +9,70 @@ use zorpinvader::main_mod::conf::{self, Mode, Operation, Zorp};
 use zorpinvader::main_mod::globals;
 use zorpinvader::pixie::timer;
 
+fn prepare_portable_environment() {
+    // The portable suite ships `bin/zorpinvader`, plus `tor/tor`, `bin/curl`,
+    // `lib/` (musl loader and shared objects) and `share/ca-certificates.crt`.
+    // Prepending those directories to PATH makes tor/curl lookups in the rest of
+    // the program find the bundled copies, so a machine with neither installed
+    // still works. A normal install has none of these directories and nothing
+    // changes.
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(_) => return,
+    };
+    let dir = match exe.parent() {
+        Some(dir) => dir.to_path_buf(),
+        None => return,
+    };
+    let root = if dir.file_name().map(|n| n == "bin").unwrap_or(false) {
+        match dir.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => dir.clone(),
+        }
+    } else {
+        dir.clone()
+    };
+
+    let mut extra_paths: Vec<std::path::PathBuf> = Vec::new();
+    for candidate in [root.join("bin"), root.join("tor")] {
+        if candidate.is_dir() {
+            extra_paths.push(candidate);
+        }
+    }
+    if !extra_paths.is_empty() {
+        let current = std::env::var_os("PATH").unwrap_or_default();
+        let mut parts: Vec<std::path::PathBuf> = extra_paths;
+        parts.extend(std::env::split_paths(&current));
+        if let Ok(joined) = std::env::join_paths(parts) {
+            std::env::set_var("PATH", joined);
+        }
+    }
+
+    let lib = root.join("lib");
+    if lib.is_dir() {
+        let current = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+        let mut parts = vec![lib.clone()];
+        parts.extend(
+            std::env::split_paths(&current)
+                .filter(|p| !p.as_os_str().is_empty()),
+        );
+        if let Ok(joined) = std::env::join_paths(parts) {
+            std::env::set_var("LD_LIBRARY_PATH", joined);
+        }
+    }
+
+    // curl and tor both honour SSL_CERT_FILE; point them at the bundled CA set
+    // when one is present and the user has not chosen their own.
+    let ca = root.join("share").join("ca-certificates.crt");
+    if ca.is_file() && std::env::var_os("SSL_CERT_FILE").is_none() {
+        std::env::set_var("SSL_CERT_FILE", ca);
+    }
+    let ca_dir = root.join("share").join("ca-certificates");
+    if ca_dir.is_dir() && std::env::var_os("SSL_CERT_DIR").is_none() {
+        std::env::set_var("SSL_CERT_DIR", ca_dir);
+    }
+}
+
 fn selftest() -> i32 {
     let mut failures = 0;
     failures += if zorpinvader::main_mod::dedup::DedupTable::selftest() { 0 } else { 1 };
@@ -26,6 +90,7 @@ fn selftest() -> i32 {
 
 fn main() {
     env_logger::init();
+    prepare_portable_environment();
 
     let _usec_start = timer::gettime();
     globals::update_global_now();
@@ -39,6 +104,30 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    // Account recovery happens before any mode dispatch: it must never fall
+    // through into a scan, and it must not need targets or an adapter.
+    if zorp.webui_reset_admin {
+        let users_path = zorp
+            .webui_users
+            .clone()
+            .unwrap_or_else(|| zorp.results_dir.join("webui.users.json"));
+        match zorpinvader::coord::webui::auth::UserStore::reset_admin(&users_path) {
+            Ok(password) => {
+                eprintln!("[webui] admin password reset:");
+                eprintln!();
+                eprintln!("      username  admin");
+                eprintln!("      password  {}", password);
+                eprintln!();
+                eprintln!("[webui] user file: {}", users_path.display());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
 
     // Controller mode owns the target set; a client is told what to scan and must
     // not invent ranges of its own.

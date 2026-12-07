@@ -507,7 +507,7 @@ fn parse_synack(pkt: &[u8]) -> Option<(u32, u16, u32, u16, u32)> {
     Some((ip_src, port_src, ip_dst, port_dst, ack))
 }
 
-fn parse_ports(spec: &str) -> Result<RangeList, String> {
+pub(crate) fn parse_ports(spec: &str) -> Result<RangeList, String> {
     let mut list = RangeList::new();
     let mut is_error = false;
     crate::massip::rangesv4::rangelist_parse_ports(&mut list, spec, Some(&mut is_error), 0);

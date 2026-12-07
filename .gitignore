@@ -26,3 +26,8 @@ Thumbs.db
 /tmp/
 zorpinvader
 /bin/
+
+# Release artefacts (built by packaging/portable/build-suite.sh)
+/dist/
+packaging/portable/.cache/
+*.tar.gz

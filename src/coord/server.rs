@@ -21,6 +21,7 @@ use super::protocol::*;
 use super::scheduler::{Claim, ConnectionInfo, Options, Scheduler};
 use super::set4;
 use super::tor::{self, TorConfig, TorMode};
+use super::webui;
 
 /// Concurrent connection cap. Clients are few and their requests are short.
 const MAX_CONNECTIONS: usize = 64;
@@ -33,17 +34,29 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
 type Handler = fn(&Request, &AppState) -> (u16, String);
 
-struct AppState {
-    sched: Mutex<Scheduler>,
+pub(crate) struct AppState {
+    pub sched: Mutex<Scheduler>,
     /// `None` means the controller is open to any worker.
     token: Option<String>,
     version: String,
     started: Instant,
     live_connections: AtomicUsize,
+    /// Present only with `--webui`: the panel's accounts and sessions.
+    pub web: Option<Arc<webui::Control>>,
 }
 
 /// Run the controller until interrupted.
 pub fn run(zorp: Arc<Zorp>) -> i32 {
+    if zorp.webui && zorp.mode == conf::Mode::Client {
+        eprintln!("ERROR: --webui belongs on the controller, not on a --client worker");
+        return 1;
+    }
+
+    let users_path = zorp
+        .webui_users
+        .clone()
+        .unwrap_or_else(|| zorp.results_dir.join("webui.users.json"));
+
     let targets = match super::targets::build(&zorp) {
         Ok(t) => t,
         Err(e) => {
@@ -90,13 +103,22 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
     // With --tor the local listener is an implementation detail: tor proxies
     // its virtual port to 127.0.0.1:<port>. So default the bind to loopback and
     // let the OS pick a port when none was asked for — no port to choose, no
-    // port to expose.
-    let bind_host = if zorp.tor && !zorp.server_bind_set {
+    // port to expose. The panel inherits the same rule: an onion-only UI has no
+    // plain port to forget to firewall.
+    let want_tor = zorp.tor || (zorp.webui && zorp.webui_tor);
+    let bind_host = if (want_tor || zorp.webui) && !zorp.server_bind_set {
         "127.0.0.1".to_string()
     } else {
         zorp.server_bind.clone()
     };
-    let bind_addr = format!("{}:{}", bind_host, zorp.server_port);
+    // A panel without tor still needs a stable port to point a tunnel or a
+    // browser at.
+    let want_port = if zorp.server_port == 0 && zorp.webui && !want_tor {
+        8000
+    } else {
+        zorp.server_port
+    };
+    let bind_addr = format!("{}:{}", bind_host, want_port);
     let listener = match TcpListener::bind(&bind_addr) {
         Ok(l) => l,
         Err(e) => {
@@ -115,11 +137,18 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
             return 1;
         }
     };
+    if want_tor && !matches!(bind_host.as_str(), "127.0.0.1" | "::1") && zorp.server_bind_set {
+        eprintln!(
+            "[tor] note: the controller is also listening on {} in the clear. \
+             That is fine behind a firewall; loopback is the safer default.",
+            bind_addr
+        );
+    }
 
     // Publish over tor when asked. The onion address is part of the progress
     // file, so a worker can be started from that file alone.
     let tor_cfg = TorConfig {
-        mode: if zorp.tor { TorMode::Required } else { TorMode::Off },
+        mode: if want_tor { TorMode::Required } else { TorMode::Off },
         binary: zorp.tor_binary.clone(),
         socks: None,
         // ~/.tor/zorpinvader by default: tor's own per-user convention, which
@@ -132,14 +161,14 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         timeout: Duration::from_secs(zorp.tor_timeout),
         auto_install: zorp.auto_install,
     };
-    if zorp.tor && unsafe { libc::geteuid() } == 0 {
+    if want_tor && unsafe { libc::geteuid() } == 0 {
         eprintln!(
             "[tor] note: a controller needs no root. If tor fails to start, run \
              this without sudo (AppArmor's tor profile often denies writes to a \
              project directory)."
         );
     }
-    let mut tor_handle = if zorp.tor {
+    let mut tor_handle = if want_tor {
         match tor::start_server(listen_port, &tor_cfg) {
             Ok(handle) => Some(handle),
             Err(e) => {
@@ -176,12 +205,32 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         eprintln!("[state] save failed: {}", e);
     }
 
+    // The panel shares this listener and this scheduler. Accounts are created on
+    // first use, and the printed password is the only copy.
+    let web = if zorp.webui {
+        match webui::Control::new(
+            zorp.results_dir.clone(),
+            &users_path,
+            zorp.webui_session_hours,
+            zorp.webui_password.as_deref(),
+        ) {
+            Ok(control) => Some(control),
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+
     let app = Arc::new(AppState {
         sched: Mutex::new(scheduler),
         token: token.clone(),
         version: conf::VERSION.to_string(),
         started: Instant::now(),
         live_connections: AtomicUsize::new(0),
+        web: web.clone(),
     });
 
     print_banner(
@@ -192,6 +241,23 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         &connection,
         &zorp.state_file,
     );
+
+    if zorp.webui {
+        eprintln!("  panel          {}/", connection.url.trim_end_matches('/'));
+        eprintln!("                 sign in as admin (accounts: {})", users_path.display());
+        if want_tor {
+            eprintln!("                 published only through tor — hand the address to the team");
+        } else {
+            eprintln!();
+            eprintln!(
+                "[webui] WARNING: tor is off, so the panel is plain HTTP on {}. \
+                 Anyone who can reach that address reaches the login page. \
+                 Use --webui-tor (default), or bind to loopback and tunnel it.",
+                listen
+            );
+        }
+        eprintln!();
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -215,7 +281,7 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
 
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
-            Ok((stream, _peer)) => {
+            Ok((stream, peer)) => {
                 if app.live_connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                     let mut stream = stream;
                     http::respond_json(
@@ -227,9 +293,10 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
                     continue;
                 }
                 let app = app.clone();
+                let peer = peer.ip().to_string();
                 app.live_connections.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
-                    serve_connection(stream, app.clone());
+                    serve_connection(stream, app.clone(), peer);
                     app.live_connections.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -380,7 +447,7 @@ fn format_eta(seconds: u64) -> String {
     }
 }
 
-fn serve_connection(mut stream: std::net::TcpStream, app: Arc<AppState>) {
+fn serve_connection(mut stream: std::net::TcpStream, app: Arc<AppState>, peer: String) {
     let request = match http::read_request(&mut stream) {
         Ok(r) => r,
         Err(e) => {
@@ -392,6 +459,12 @@ fn serve_connection(mut stream: std::net::TcpStream, app: Arc<AppState>) {
             return;
         }
     };
+
+    // Panel traffic (browser, cookie auth) is disjoint from worker traffic
+    // (bearer token). A URL only matches one of them.
+    if webui::handle(&request, &app, &mut stream, &peer) {
+        return;
+    }
 
     let (status, body) = route(&request, &app);
     http::respond_json(&mut stream, status, &body);

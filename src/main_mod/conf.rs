@@ -511,6 +511,32 @@ pub struct Zorp {
     /// Install missing runtime tools (tor, curl) with the distro's package
     /// manager instead of failing.
     pub auto_install: bool,
+
+    /// Serve the browser control panel (`--webui`). Opt-in: the controller API
+    /// stays the minimal JSON surface unless someone asks for the UI.
+    pub webui: bool,
+
+    /// User file for the panel (default: `webui.users.json` in the results dir).
+    pub webui_users: Option<PathBuf>,
+
+    /// Hours a browser session stays valid.
+    pub webui_session_hours: u64,
+
+    /// Initial admin password (normally `ZI_WEBUI_PASSWORD`, never argv).
+    pub webui_password: Option<String>,
+
+    /// Replace the admin password with a freshly generated one and exit.
+    pub webui_reset_admin: bool,
+
+    /// Publish the panel over tor. On with `--webui` unless `--no-webui-tor`.
+    pub webui_tor: bool,
+
+    /// Force the unprivileged connect-scan engine on a client.
+    pub connect_scan: bool,
+
+    /// Force the raw SYN engine, even when CAP_NET_RAW is missing (which will
+    /// then fail with a clear permission error instead of falling back).
+    pub raw_scan: bool,
 }
 
 impl Default for Zorp {
@@ -598,6 +624,14 @@ impl Default for Zorp {
             tor_dir: None,
             tor_timeout: 180,
             auto_install: true,
+            webui: false,
+            webui_users: None,
+            webui_session_hours: 12,
+            webui_password: std::env::var("ZI_WEBUI_PASSWORD").ok(),
+            webui_reset_admin: false,
+            webui_tor: true,
+            connect_scan: false,
+            raw_scan: false,
         }
     }
 }
@@ -1280,6 +1314,60 @@ impl Zorp {
                 }
             }
 
+            "webui" | "panel" | "control-panel" => {
+                self.webui = Self::parse_boolean(value);
+                // The panel is a controller feature: it needs a scheduler to
+                // read. A client stays a client.
+                if self.webui && self.client_url.is_empty() {
+                    self.mode = Mode::Server;
+                    if self.op == Operation::Default {
+                        self.op = Operation::Scan;
+                    }
+                }
+            }
+
+            "webui-tor" | "panel-tor" => {
+                self.webui_tor = Self::parse_boolean(value);
+            }
+
+            "no-webui-tor" => {
+                self.webui_tor = false;
+            }
+
+            "webui-users" | "panel-users" | "users-file" => {
+                self.webui_users = Some(PathBuf::from(value));
+            }
+
+            "webui-session-hours" | "session-hours" => {
+                let hours: u64 = value
+                    .parse()
+                    .map_err(|_| format!("webui-session-hours: invalid number: {}", value))?;
+                if !(1..=720).contains(&hours) {
+                    return Err("webui-session-hours: expected 1-720".to_string());
+                }
+                self.webui_session_hours = hours;
+            }
+
+            "webui-password" | "panel-password" => {
+                // Accepted, but documented as the second choice: an argument is
+                // visible in `ps` to every local user. ZI_WEBUI_PASSWORD is not.
+                self.webui_password = Some(value.to_string());
+            }
+
+            "webui-reset-admin" | "reset-admin" => {
+                self.webui_reset_admin = Self::parse_boolean(value);
+            }
+
+            "connect" | "connect-scan" | "connectscan" => {
+                self.connect_scan = Self::parse_boolean(value);
+                self.raw_scan = false;
+            }
+
+            "raw" | "syn" | "raw-scan" | "syn-scan" => {
+                self.raw_scan = true;
+                self.connect_scan = false;
+            }
+
             "state" | "state-file" | "checkpoint" => {
                 self.state_file = PathBuf::from(value);
             }
@@ -1381,6 +1469,16 @@ impl Zorp {
                 | "no-resume"
                 | "tor"
                 | "no-install"
+                | "webui"
+                | "panel"
+                | "control-panel"
+                | "no-webui-tor"
+                | "webui-reset-admin"
+                | "reset-admin"
+                | "connect"
+                | "connect-scan"
+                | "raw"
+                | "syn"
         )
     }
 
@@ -1496,6 +1594,19 @@ Tor (no ports to open, no external proxy to configure):
 A .onion address on --client implies tor; the onion address the controller
 publishes is written to the progress file together with a ready-to-run
 --client command.
+
+Web control panel (team UI, published over tor):
+    --webui              Serve the control panel on the controller (opt-in)
+    --webui-users <f>    Accounts file (default: webui.users.json in results dir)
+    --webui-session-hours <n>  Login lifetime in hours (default: 12)
+    --no-webui-tor       Do not publish the panel over tor (plain HTTP + warning)
+    --webui-reset-admin  Rotate the admin password, print it, and exit
+                         (ZI_WEBUI_PASSWORD sets the first-run password)
+
+Unprivileged scanners:
+    --connect            Client: scan with connect() instead of raw SYN
+                         (automatic when the process has no CAP_NET_RAW)
+    --raw                Client: always use the raw SYN engine
 
 Parameters can be set via command-line or config file. To generate a
 config file from current settings:

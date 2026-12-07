@@ -24,6 +24,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Request {
     pub method: String,
     pub path: String,
+    /// Raw query string, without the `?` (empty when absent).
+    pub query: String,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
@@ -31,6 +33,29 @@ pub struct Request {
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(&name.to_ascii_lowercase()).map(|s| s.as_str())
+    }
+
+    /// One query parameter, percent-decoded (`+` is a space).
+    pub fn param(&self, name: &str) -> Option<String> {
+        for pair in self.query.split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if percent_decode(key) == name {
+                return Some(percent_decode(value));
+            }
+        }
+        None
+    }
+
+    /// A cookie value by name.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        let header = self.header("cookie")?;
+        for part in header.split(';') {
+            let (key, value) = part.trim().split_once('=')?;
+            if key.trim() == name {
+                return Some(value.trim().to_string());
+            }
+        }
+        None
     }
 
     /// Parse the body as JSON.
@@ -68,6 +93,10 @@ pub fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
         return Err(format!("malformed request line: {}", line.trim_end()));
     }
     let path = target.split('?').next().unwrap_or("/").to_string();
+    let query = target
+        .split_once('?')
+        .map(|(_, q)| q.to_string())
+        .unwrap_or_default();
 
     let mut headers = HashMap::new();
     for _ in 0..MAX_HEADER_LINES {
@@ -115,20 +144,64 @@ pub fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     Ok(Request {
         method,
         path,
+        query,
         headers,
         body,
     })
 }
 
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                match (hi, lo) {
+                    (Some(hi), Some(lo)) => {
+                        out.push((hi * 16 + lo) as u8);
+                        i += 2;
+                    }
+                    _ => out.push(b'%'),
+                }
+            }
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 /// Write a complete response and close the connection.
 pub fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
-    let header = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
+    respond_full(stream, status, content_type, &[], body);
+}
+
+/// A response with extra headers (cookies, download disposition).
+pub fn respond_full(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    extra: &[(&str, String)],
+    body: &[u8],
+) {
+    let mut header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n",
         status,
         reason(status),
         content_type,
         body.len()
     );
+    for (name, value) in extra {
+        header.push_str(name);
+        header.push_str(": ");
+        header.push_str(value);
+        header.push_str("\r\n");
+    }
+    header.push_str("\r\n");
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
@@ -145,6 +218,8 @@ pub fn respond_text(stream: &mut TcpStream, status: u16, body: &str) {
 pub fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
+        302 => "Found",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",

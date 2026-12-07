@@ -17,7 +17,88 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::engine::ScanEngine;
+use crate::engine::{BlockOutcome, ConnectEngine, ProgressFn, ScanEngine};
+
+/// Both scanners expose the same block interface; the client does not care
+/// which one it holds.
+enum Worker {
+    Raw(ScanEngine),
+    Connect(ConnectEngine),
+}
+
+impl Worker {
+    fn build(zorp: &Zorp, tpc: usize, include_safe: bool) -> Result<Worker, String> {
+        if zorp.raw_scan {
+            return ScanEngine::new(zorp, tpc, include_safe).map(Worker::Raw);
+        }
+        let privileged = crate::engine::connect::has_net_raw();
+        if zorp.connect_scan || !privileged {
+            if !privileged && !zorp.connect_scan {
+                eprintln!(
+                    "[client] no CAP_NET_RAW (not root, no capability on the binary) — \
+                     using the unprivileged connect engine"
+                );
+            }
+            let engine = ConnectEngine::new(zorp, tpc, include_safe)?;
+            eprintln!("[client] {}", engine.description());
+            return Ok(Worker::Connect(engine));
+        }
+        match ScanEngine::new(zorp, tpc, include_safe) {
+            Ok(engine) => Ok(Worker::Raw(engine)),
+            Err(e) if !zorp.raw_scan => {
+                // A capability we cannot see, an AppArmor profile, or a
+                // container without SO_BINDTODEVICE: rather than fail the node,
+                // degrade to connect scanning with the reason in the log.
+                eprintln!(
+                    "[client] raw engine unavailable ({}); falling back to connect scanning",
+                    e
+                );
+                ConnectEngine::new(zorp, tpc, include_safe).map(Worker::Connect)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Worker::Raw(e) => format!("adapter {}", e.adapter_name()),
+            Worker::Connect(e) => e.description(),
+        }
+    }
+
+    fn source(&self) -> String {
+        match self {
+            Worker::Raw(e) => format_ip(e.source_ip()),
+            Worker::Connect(_) => "kernel-selected".to_string(),
+        }
+    }
+
+    fn drain_keys(&self) -> Vec<KeyRecord> {
+        match self {
+            Worker::Raw(e) => e.drain_keys(),
+            Worker::Connect(e) => e.drain_keys(),
+        }
+    }
+
+    fn scan_block(
+        &self,
+        job: &JobSpec,
+        cancel: &AtomicBool,
+        on_progress: ProgressFn<'_>,
+    ) -> Result<BlockOutcome, String> {
+        match self {
+            Worker::Raw(e) => e.scan_block(job, cancel, on_progress),
+            Worker::Connect(e) => e.scan_block(job, cancel, on_progress),
+        }
+    }
+
+    fn shutdown(self) {
+        match self {
+            Worker::Raw(e) => e.shutdown(),
+            Worker::Connect(e) => e.shutdown(),
+        }
+    }
+}
 use crate::main_mod::conf::Zorp;
 
 use super::protocol::*;
@@ -109,7 +190,10 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         join.server_version, join.client_id, join.blocks_total, join.block_size, join.lease_s
     );
 
-    let engine = match ScanEngine::new(&zorp, join.tpc, join.include_safe) {
+    // Engine choice: a raw SYN scanner needs CAP_NET_RAW. On a locked-down VPS,
+    // a shared host or a container that capability is missing, so fall back to
+    // the unprivileged connect engine rather than exiting with EPERM.
+    let engine = match Worker::build(&zorp, join.tpc, join.include_safe) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("ERROR: {}", e);
@@ -117,9 +201,9 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         }
     };
     eprintln!(
-        "[client] adapter {} source {} ports {}",
-        engine.adapter_name(),
-        format_ip(engine.source_ip()),
+        "[client] {} source {} ports {}",
+        engine.label(),
+        engine.source(),
         join.ports
     );
 

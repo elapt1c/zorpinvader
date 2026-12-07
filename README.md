@@ -4,6 +4,8 @@
 
 ZorpInvader performs asynchronous SYN stealth scanning using raw sockets, discovers open HTTP ports, fetches web pages and JavaScript bundles, then detects leaked API keys using Aho-Corasick multi-pattern matching against **54 known provider prefixes**. Discovered keys are verified live against **47 provider APIs** and written to CSV.
 
+It is also a **fleet**: one controller plans the scan, any number of workers (VPSs, containers, locked-down boxes) claim blocks and report back, and `--webui` adds a dark browser control plane — reachable only at a generated `.onion` address — with team logins, live coverage, node management and the shared key database. A self-contained portable suite ships a static binary with its own tor and curl, so a worker needs neither root nor a package manager.
+
 ## How It Works
 
 ```
@@ -144,6 +146,13 @@ sudo ./bin/zorpinvader --resume --rate 10000 -p 80,443
 | `--tor-dir <dir>` | tor DataDirectory | `~/.tor/zorpinvader` |
 | `--tor-timeout <s>` | Bootstrap timeout | `180` |
 | `--no-install` | Never install missing tools automatically | off |
+| `--webui` | Serve the team control panel on this controller | off |
+| `--webui-tor` / `--no-webui-tor` | Publish the panel as an onion service | on with `--webui` |
+| `--webui-users <file>` | Accounts file | `<results-dir>/webui.users.json` |
+| `--webui-session-hours <n>` | Login lifetime, 1–720 | `12` |
+| `--webui-reset-admin` | Rotate the admin password, print it, exit | — |
+| `--connect` | Client: force the unprivileged connect engine | auto |
+| `--raw` | Client: force the raw SYN engine | auto |
 | `--selftest` | Run regression tests | — |
 
 ## Distributed scanning
@@ -207,8 +216,72 @@ the dead worker last reported.
   clients and rebalanced as they come and go. A client's own `--rate` is a
   ceiling, so `min(share, ceiling)` applies.
 
-The controller never scans, so it needs no raw sockets; the clients need the same
-privileges a standalone scan does.
+The controller never scans, so it needs no raw sockets. A client normally needs
+the same privileges a standalone scan does — unless it runs the connect engine
+(`--connect`, or automatically when `CAP_NET_RAW` is missing), which needs no
+privileges at all. See [Portable suite](#portable-suite-no-root-no-package-manager).
+
+## Web control panel
+
+`--webui` puts a browser control plane in front of the controller: live coverage,
+per-node throughput, the shared key database, and accounts for the team. It is
+opt-in; without it the controller is still the minimal JSON API.
+
+```bash
+zorpinvader --webui -p 80,443 --rate 40000
+```
+
+First run creates an `admin` account and prints the generated password **once**:
+
+```
+[webui] first run: created the admin account. This password is shown once and is not stored anywhere:
+
+      username  admin
+      password  Z9t3-wZhe-24b4-dJBY-RvR6
+
+ZorpInvader controller … — 127.0.0.1:41317
+  onion          q3uod25xuv32meewcju6awkxszr2pobzqum34itj27sz34lmxnwe7bad.onion
+  panel          http://q3uod….onion/
+```
+
+The panel and the worker API share one listener. With `--webui` the listener
+binds to loopback and is published as a tor onion service, so **the browser UI is
+reachable only at the generated `.onion` address** — no port to expose, no
+certificate, and nothing answers on the plain internet. Hand that address (plus an
+account) to the team. Lost the admin password? `--webui-reset-admin` rotates it
+and exits without touching the scan.
+
+Supply the initial password non-interactively with `ZI_WEBUI_PASSWORD` (or
+`--webui-password`, which is visible in `ps` and therefore second choice).
+
+**What the panel does**
+
+| Page | What it is for |
+|------|----------------|
+| Overview | coverage, live throughput sparkline, hits, keys, node count, ETA |
+| Nodes | every connected worker with block, progress, rate, hits, blocks done; disconnect a node (returns its block to the pool at its last position) |
+| Keys | the shared key database: search, filter by provider/status, reveal, copy, export CSV, and **claim** a key so nobody duplicates the follow-up |
+| Open ports | every host:port reported, filterable, CSV export |
+| Team | add teammates, set role, disable, reset password, delete |
+| Settings | change the aggregate rate live, see the onion address, worker command and token, audit log |
+
+**Accounts and roles.** Three roles: `admin` (everything, including accounts),
+`operator` (run the scan: disconnect nodes, change rate, claim keys) and `viewer`
+(read only). Passwords are PBKDF2-HMAC-SHA256 with a per-user salt and 210,000
+rounds; only the hash is stored, in a `0600` file. Sessions are random 256-bit
+tokens held in memory, so restarting the controller signs everybody out. Every
+login, disconnect, rate change and account change goes to `webui-audit.log`.
+
+**Security model.** The crypto is not the interesting part; the onion is. The
+panel is `HttpOnly` + `SameSite=Strict` cookies over `http://<onion>`, which Tor
+encrypts end to end, with a per-session CSRF header on every state-changing call,
+a constant-time password comparison, and a login throttle that locks a username +
+address after five failures (doubling up to 15 minutes). Serve it on a plain port
+only if something in front of it does TLS: `--no-webui-tor` binds
+`127.0.0.1:8000` and prints a warning.
+
+**Files** (in `--results-dir`): `webui.users.json` (accounts, hashes only),
+`webui-audit.log`, `webui-key-claims.json`. Back those up with the progress file.
 
 ### Resume is coverage, not a cursor
 
@@ -393,6 +466,63 @@ usually sets `User tor`, which makes a non-root invocation fail with
 as root`, and makes a root invocation drop privileges and then fail to read its
 own DataDirectory.
 
+## Portable suite (no root, no package manager)
+
+The suite is one directory you can copy to any x86-64 Linux box and run. It
+contains the static scanner, a working tor, a working curl, the CA bundle they
+need, and a launcher:
+
+```
+zorpinvader-suite-1.5.0-x86_64-linux/
+├── zi                      # launcher: execs bin/zorpinvader with the right env
+├── bin/zorpinvader         # static musl build — no glibc, no shared libs
+├── bin/curl                # Alpine musl curl + wrapper (loader in lib/)
+├── tor/tor                 # Alpine musl tor + wrapper
+├── lib/                    # musl loader and every shared object tor/curl need
+├── share/ca-certificates.crt
+├── README.md
+└── LICENSE
+```
+
+Build it (needs network + a musl target; output in `dist/`):
+
+```bash
+./packaging/portable/build-suite.sh
+# dist/zorpinvader-suite-1.5.0-x86_64-linux.tar.gz (+ .sha256)
+```
+
+**Run a worker on a machine with no root and no package manager:**
+
+```bash
+tar xzf zorpinvader-suite-1.5.0-x86_64-linux.tar.gz
+cd zorpinvader-suite-1.5.0-x86_64-linux
+./zi --client q3uod25xuv32meewcju6awkxszr2pobzqum34itj27sz34lmxnwe7bad.onion
+```
+
+That command works as an ordinary user in a stripped environment (`env -i
+PATH=/nonexistent`). Two things make it possible:
+
+* the binary is **static** and finds its bundled tor/curl by looking next to
+  itself, so nothing has to be installed or added to `PATH`;
+* a worker without `CAP_NET_RAW` automatically switches to the **connect
+  engine** — normal `connect()` calls, no privileges, no raw sockets. It is
+  slower and noisier than SYN (a full handshake per open port) but it turns an
+  otherwise unusable box into a node. Force it with `--connect`, or keep the SYN
+  path with `--raw` if the capability is present.
+
+The bundled tor is the Alpine **musl** build, not the distro's glibc one: it runs
+through the bundled loader (`lib/ld-musl-x86_64.so.1`), which works on any kernel
+regardless of the host's libc version. That is what lets one tarball cover
+Debian, Ubuntu, Rocky, Arch and minimal containers alike.
+
+Running a *controller* from the suite needs no privileges either (it never
+transmits):
+
+```bash
+./zi --webui -p 80,443            # panel + onion address
+./zi --client <onion> --connect    # as many workers as you have boxes
+```
+
 ## Controller dashboard
 
 With a terminal attached, the controller draws a live view: aggregate progress,
@@ -449,9 +579,11 @@ Status codes: `1` = confirmed, `2` = detected (unverified), `3` = exhausted.
 
 ## Requirements
 
-- **Linux** with `AF_PACKET` support (raw sockets)
-- **Root** privileges
-- **curl** (`/usr/bin/curl`) for HTTP fetching and API verification
+- **Linux** with `AF_PACKET` support (raw sockets) for SYN scanning
+- **Root** (or `CAP_NET_RAW` on the binary) for SYN scanning — a client can use
+  `--connect` and needs no privileges at all
+- **curl** (`/usr/bin/curl`) for HTTP fetching and API verification — the
+  portable suite ships its own
 - **Rust** toolchain for building
 
 ## Architecture

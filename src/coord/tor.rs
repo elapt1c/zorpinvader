@@ -374,6 +374,14 @@ fn find_tor_binary(cfg: &TorConfig) -> Result<PathBuf, String> {
         return Err(format!("--tor-binary {} does not exist", binary.display()));
     }
 
+    // A portable suite carries its own tor next to the executable. Prefer it:
+    // the bundled build is the one this release was tested with, it needs no
+    // system package, and on a host whose distro tor is installed but broken
+    // (AppArmor profiles, `User tor` in torrc) the bundled one still works.
+    if let Some(bundled) = bundled_tor() {
+        return Ok(bundled);
+    }
+
     // tor is the one external program a tor transport cannot do without. Ask the
     // distribution for it rather than making the user do it, unless told not to.
     let mut path = super::deps::ensure_binary("tor", "tor", "tor transport", cfg.auto_install)?;
@@ -388,6 +396,23 @@ fn find_tor_binary(cfg: &TorConfig) -> Result<PathBuf, String> {
     }
     path = path.canonicalize().unwrap_or(path);
     Ok(path)
+}
+
+/// `<suite>/tor/tor` when the executable lives in `<suite>/bin` (or `<suite>`
+/// itself) and the suite layout is present.
+fn bundled_tor() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let root = if dir.file_name().map(|n| n == "bin").unwrap_or(false) {
+        dir.parent()?
+    } else {
+        dir
+    };
+    let candidate = root.join("tor").join("tor");
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    None
 }
 
 fn canonical(path: &Path) -> PathBuf {
