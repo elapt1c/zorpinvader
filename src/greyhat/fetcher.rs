@@ -248,7 +248,7 @@ fn worker_loop(
 
 /// Fetch a URL via `curl` subprocess, returning the body bytes.
 fn http_get(url: &str) -> Option<Vec<u8>> {
-    let output = Command::new("/usr/bin/curl")
+    let output = Command::new(crate::coord::deps::curl_path())
         .args([
             "-s", "-L",
             "-m", "4",

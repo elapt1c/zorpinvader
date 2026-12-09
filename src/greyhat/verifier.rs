@@ -166,7 +166,7 @@ fn escape_url(url: &str) -> String {
 /// Issue an HTTP request via `curl` and return the status code.
 fn http_status(url: &str, method: &str, headers: &[String]) -> u16 {
     let escaped = escape_url(url);
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = Command::new(crate::coord::deps::curl_path());
     cmd.args([
         "-s", "-o", "/dev/null",
         "-w", "%{http_code}",
@@ -194,7 +194,7 @@ fn http_status(url: &str, method: &str, headers: &[String]) -> u16 {
 /// Issue an HTTP request via `curl` and return both status code and body.
 fn http_body(url: &str, headers: &[String], max_body: usize) -> (u16, String) {
     let escaped = escape_url(url);
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = Command::new(crate::coord::deps::curl_path());
     cmd.args(["-s", "-w", "\n%{http_code}", "-m", "10", "--connect-timeout", "5"]);
     for h in headers {
         cmd.args(["-H", h]);
@@ -229,7 +229,7 @@ fn http_post_json(url: &str, json: &str, headers: &[String], max_body: usize) ->
         return (0, String::new());
     }
 
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = Command::new(crate::coord::deps::curl_path());
     cmd.args([
         "-s", "-w", "\n%{http_code}",
         "-m", "10", "--connect-timeout", "5",
@@ -264,7 +264,7 @@ fn http_post_json(url: &str, json: &str, headers: &[String], max_body: usize) ->
 
 /// HTTP basic auth request via curl.
 fn http_status_basic(url: &str, user: &str, pass: &str) -> u16 {
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = Command::new(crate::coord::deps::curl_path());
     cmd.args([
         "-s", "-o", "/dev/null",
         "-w", "%{http_code}",

@@ -206,6 +206,7 @@ pub fn run(zorp: Arc<Zorp>) -> i32 {
         engine.source(),
         join.ports
     );
+    eprintln!("[client] curl {}", crate::coord::deps::curl_path());
 
     let mut spool = Spool::new(&name);
     spool.flush(&transport);
@@ -663,7 +664,7 @@ impl Transport {
         }
         args.push(url);
 
-        let mut child = Command::new("curl")
+        let mut child = Command::new(crate::coord::deps::curl_path())
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

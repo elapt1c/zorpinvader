@@ -17,6 +17,46 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+
+/// The curl this process will use.
+///
+/// The portable suite ships its own musl curl in `<suite>/bin`, and that copy has
+/// to win: the host's curl can be years old (Ubuntu 20.04 still ships 7.68 built
+/// against OpenSSL 1.1) and, under a fetcher that starts hundreds of processes,
+/// older builds segfault inside glibc. Nothing about the scan needs the system
+/// curl when a tested one is right there.
+pub fn curl_path() -> &'static str {
+    static CURL: OnceLock<String> = OnceLock::new();
+    CURL.get_or_init(|| {
+        resolve("curl")
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "curl".to_string())
+    })
+}
+
+/// A tool bundled next to the executable, from the portable suite layout
+/// (`<root>/bin/zorpinvader` beside `<root>/bin/curl`).
+pub fn bundled_binary(binary: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let root = if dir.file_name().map(|n| n == "bin").unwrap_or(false) {
+        dir.parent()?
+    } else {
+        dir
+    };
+    for candidate in [root.join("bin").join(binary), root.join(binary)] {
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The tool to run: bundled copy first, then the usual system locations/PATH.
+pub fn resolve(binary: &str) -> Option<PathBuf> {
+    bundled_binary(binary).or_else(|| find_in_path(binary))
+}
 
 /// A package manager we know how to drive non-interactively.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +158,7 @@ pub fn ensure_binary(
     purpose: &str,
     auto_install: bool,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = find_in_path(binary) {
+    if let Some(path) = resolve(binary) {
         return Ok(path);
     }
 
